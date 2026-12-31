@@ -19,8 +19,8 @@
 
   /* Dynamic controls — populated from Firebase config at runtime.
      Default is empty; the PWA merges server config into this list. */
-  var TARGETS = [];
-  var TARGET_ORDER = {};
+  var TARGETS = ['led', 'relay1', 'relay2', 'relay3', 'relay4'];
+  var TARGET_ORDER = { led: 1, relay1: 2, relay2: 3, relay3: 4, relay4: 5 };
   var SOURCES = ['app', 'local', 'boot', 'timeout'];
   var PUMP_MAX_SEC = 300;
   var ONLINE_THRESHOLD_MS = 55000;
@@ -302,8 +302,14 @@
   /* ---------- sorting ---------- */
 
   function sortControls(controls) {
-    return TARGETS.map(function (id) {
-      var c = (controls && controls[id]) || {};
+    var ctrlObj = controls || {};
+    /* Build target list: start with TARGETS, add any controls not yet listed */
+    var targetIds = TARGETS.slice();
+    Object.keys(ctrlObj).forEach(function (id) {
+      if (targetIds.indexOf(id) === -1) targetIds.push(id);
+    });
+    return targetIds.map(function (id) {
+      var c = ctrlObj[id] || {};
       return {
         id: id,
         label: c.label || id,
