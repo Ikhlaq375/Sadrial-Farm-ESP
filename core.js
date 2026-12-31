@@ -119,12 +119,18 @@
 
   function defaultConfig() {
     return {
-      controls: {},
+      controls: {
+        led:   { label: 'Status LED',  order: 1, icon: 'led',   visible: true, type: 'led',   pin: 2 },
+        relay1: { label: 'Lights',      order: 2, icon: 'light', visible: true, type: 'relay', pin: 14 },
+        relay2: { label: 'Fans',        order: 3, icon: 'fan',   visible: true, type: 'relay', pin: 12 },
+        relay3: { label: 'Bruder Heater', order: 4, icon: 'heater', visible: true, type: 'relay', pin: 13 },
+        relay4: { label: 'Water Pump',  order: 5, icon: 'pump',  visible: true, type: 'pump',  pin: 15 }
+      },
       sensors: {
-        temp: { label: 'Temperature', unit: '°C', order: 1, icon: 'thermometer', visible: true, type: 'simulated', low: 15, high: 35 },
-        humidity: { label: 'Humidity', unit: '%', order: 2, icon: 'droplet', visible: true, type: 'simulated', low: 30, high: 80 },
-        water: { label: 'Water Level', unit: '%', order: 3, icon: 'waves', visible: true, type: 'simulated', low: 25 },
-        soil: { label: 'Soil Moisture', unit: '%', order: 4, icon: 'sprout', visible: true, type: 'simulated', low: 30, high: 85 }
+        temp:   { label: 'Temperature', unit: '°C', order: 1, icon: 'thermometer', visible: true, type: 'dht11', pin: 16 },
+        humidity: { label: 'Humidity', unit: '%', order: 2, icon: 'droplet', visible: true, type: 'dht11', pin: 16 },
+        water:  { label: 'Water Level', unit: '%', order: 3, icon: 'waves',  visible: true, type: 'simulated', low: 25 },
+        soil:   { label: 'Soil Moisture', unit: '%', order: 4, icon: 'sprout', visible: true, type: 'simulated', low: 30, high: 85 }
       },
       pump: { maxRuntimeSec: PUMP_MAX_SEC },
       ui: { theme: 'dark', accent: '#22c55e' }
