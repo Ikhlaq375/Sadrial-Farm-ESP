@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sadrial Farm</title>
+  <meta name="description" content="Private farm control dashboard for Sadrial Farm.">
+  <meta name="theme-color" content="#08120e" id="metaTheme">
+  <meta name="color-scheme" content="dark light">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sadrial Farm">
+  <script>
+    /* Apply cached theme early to avoid a color flash before app.js loads. */
+    (function () {
+      try {
+        var c = JSON.parse(localStorage.getItem('sadrial.themeCache') || 'null');
+        if (!c) return;
+        var prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        var theme = c.theme === 'system' ? (prefersLight ? 'light' : 'dark') : (c.theme === 'light' ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+        if (typeof c.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.accent)) {
+          document.documentElement.style.setProperty('--accent', c.accent);
+          var m = document.getElementById('metaTheme');
+          if (m) m.setAttribute('content', theme === 'light' ? '#f2f6f3' : '#08120e');
+        }
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="bootSplash" class="boot-splash" aria-hidden="true">
+    <div class="boot-logo" data-icon="logo"></div>
+  </div>
+
+  <!-- ================= First-run: farm key setup ================= -->
+  <div id="setupScreen" class="screen setup-screen" hidden>
+    <div class="setup-card">
+      <div class="setup-logo" data-icon="logo"></div>
+      <h1 class="setup-title">Sadrial Farm</h1>
+      <p class="setup-sub">Private farm control</p>
+      <form id="setupForm" novalidate autocomplete="off">
+        <label class="field-label" for="farmKeyInput">Farm key</label>
+        <div class="key-row">
+          <input id="farmKeyInput" name="farmKey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sfk_…" aria-describedby="setupHint" required>
+          <button type="button" id="toggleKeyVis" class="icon-btn soft" aria-label="Show farm key" title="Show farm key"></button>
+        </div>
+        <p id="setupHint" class="hint">Enter the farm key once on this phone. No email or password is needed.</p>
+        <div id="setupError" class="form-error" role="alert" hidden></div>
+        <button type="submit" id="setupConnectBtn" class="btn primary block big">Connect to farm</button>
+      </form>
+      <ul class="setup-points">
+        <li><span data-icon="shield"></span>Private farm key — no account login for farm users</li>
+        <li><span data-icon="wifi"></span>Works over mobile data and on the farm WiFi</li>
+        <li><span data-icon="download"></span>Install to your home screen from Chrome</li>
+      </ul>
+      <p class="fineprint">Sadrial Farm · free private setup · version <span id="setupVersion"></span></p>
+    </div>
+  </div>
+
+  <!-- ================= Main app ================= -->
+  <div id="mainScreen" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-logo" data-icon="logo"></span>
+          <div class="brand-text">
+            <h1>Sadrial Farm</h1>
+            <p id="farmKeyMask" class="brand-sub">Farm control</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span id="connPill" class="pill" role="status"></span>
+          <button id="btnRefresh" class="icon-btn" aria-label="Refresh data" title="Refresh data"></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="banner-wrap">
+      <div id="banner" class="banner" role="status" hidden></div>
+    </div>
+
+    <main id="main" class="main">
+      <!-- Controls + sensors -->
+      <section id="panel-controls" class="panel" aria-label="Controls">
+        <div class="section-head">
+          <h2>Controls</h2>
+          <span id="deviceSummary" class="section-meta"></span>
+        </div>
+        <div id="controlsGrid" class="controls-grid"></div>
+        <div id="pumpNotice" class="notice" hidden></div>
+
+        <div class="section-head">
+          <h2>Sensors</h2>
+          <span id="sensorsMeta" class="section-meta"></span>
+        </div>
+        <div id="sensorsGrid" class="sensors-grid"></div>
+      </section>
+
+      <!-- History -->
+      <section id="panel-history" class="panel" aria-label="History" hidden>
+        <div class="section-head">
+          <h2>History</h2>
+          <span class="section-meta">Recorded every minute by the controller</span>
+        </div>
+        <div class="history-toolbar">
+          <div id="historySensors" class="chip-row" role="group" aria-label="Sensor"></div>
+          <div id="historyRanges" class="chip-row" role="group" aria-label="Time range">
+            <button type="button" class="chip" data-range="1h">1h</button>
+            <button type="button" class="chip" data-range="6h">6h</button>
+            <button type="button" class="chip" data-range="24h">24h</button>
+            <button type="button" class="chip" data-range="7d">7d</button>
+          </div>
+        </div>
+        <div class="card chart-card">
+          <div class="chart-head">
+            <div>
+              <div id="chartTitle" class="chart-title">—</div>
+              <div id="chartLatest" class="chart-latest">—</div>
+            </div>
+            <div id="chartStats" class="chart-stats"></div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="historyChart" aria-label="Sensor history chart" role="img"></canvas>
+            <div id="chartEmpty" class="chart-overlay" hidden></div>
+            <div id="chartLoading" class="chart-overlay" hidden>Loading history…</div>
+          </div>
+          <div id="chartFoot" class="chart-foot"></div>
+        </div>
+      </section>
+
+      <!-- Alerts -->
+      <section id="panel-alerts" class="panel" aria-label="Alerts" hidden>
+        <div class="section-head">
+          <h2>Active alerts</h2>
+          <span id="alertsMeta" class="section-meta"></span>
+        </div>
+        <div id="activeAlerts" class="alert-list"></div>
+        <div class="section-head">
+          <h2>Recent events</h2>
+          <span class="section-meta">Saved on this phone</span>
+        </div>
+        <div id="eventLog" class="event-list"></div>
+      </section>
+
+      <!-- Settings -->
+      <section id="panel-settings" class="panel" aria-label="Settings" hidden>
+        <div class="section-head">
+          <h2>Settings</h2>
+          <span class="section-meta">Stored in your private farm database</span>
+        </div>
+        <div id="settingsContent"></div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <button type="button" class="nav-btn" data-tab="controls" aria-label="Controls">
+        <span class="nav-ic" data-icon="grid"></span><span class="nav-tx">Controls</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="history" aria-label="History">
+        <span class="nav-ic" data-icon="chart"></span><span class="nav-tx">History</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="alerts" aria-label="Alerts">
+        <span class="nav-ic" data-icon="bell"></span><span class="nav-tx">Alerts</span>
+        <span id="alertsBadge" class="nav-badge" hidden>0</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="settings" aria-label="Settings">
+        <span class="nav-ic" data-icon="sliders"></span><span class="nav-tx">Settings</span>
+      </button>
+    </nav>
+
+    <div id="updateToast" class="update-toast" hidden>
+      <span>A new version is ready.</span>
+      <button type="button" id="btnUpdateReload" class="btn small primary">Refresh</button>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="vendor/firebase-app-compat.js"></script>
+  <script src="vendor/firebase-database-compat.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
