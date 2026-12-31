@@ -9,7 +9,7 @@
   var EVENTS_KEY_PREFIX = 'sadrial.events.';
   var MAX_EVENTS = 40;
   var ACCENT_PRESETS = ['#22c55e', '#14b8a6', '#0ea5e9', '#f59e0b', '#8b5cf6'];
-  var RELAY_ICONS = ['light', 'fan', 'heater', 'pump', 'led', 'bolt', 'sun', 'gauge'];
+  var CONTROL_ICONS = ['light', 'fan', 'heater', 'pump', 'led', 'bolt', 'sun', 'gauge', 'switch', 'toggle'];
   var SENSOR_ICONS = ['thermometer', 'droplet', 'waves', 'sprout', 'gauge', 'sun', 'cloud', 'fan', 'bolt', 'clock'];
   var RANGES = {
     '1h': { minutes: 60, label: 'Last hour' },
@@ -323,6 +323,16 @@
     }
   }
 
+  function findPumpControlId() {
+    if (!S.config || !S.config.controls) return null;
+    var ids = Object.keys(S.config.controls);
+    for (var i = 0; i < ids.length; i++) {
+      var c = S.config.controls[ids[i]];
+      if (c && c.type === 'pump') return ids[i];
+    }
+    return null;
+  }
+
   function afterStateUpdate(prev) {
     var now = serverNow();
     C.TARGETS.forEach(function (t) {
@@ -333,7 +343,8 @@
       }
     });
     // Pump timeout auto-off event
-    var oldPump = prev && prev.relay4, newPump = S.state.relay4;
+    var pumpId = findPumpControlId();
+    var oldPump = prev && prev[pumpId], newPump = S.state[pumpId];
     if (newPump && newPump.state === 'OFF' && newPump.source === 'timeout' && (!oldPump || oldPump.ts !== newPump.ts)) {
       logEvent('Water pump auto-stopped after the 5-minute safety limit', 'critical', now);
     }
@@ -397,7 +408,7 @@
   }
 
   function targetLabel(target) {
-    var r = S.config && S.config.relays && S.config.relays[target];
+    var r = S.config && S.config.controls && S.config.controls[target];
     return r && r.label ? r.label : target;
   }
 
@@ -541,7 +552,7 @@
     var now = serverNow();
     var st = S.status || { canControl: false, code: 'cloud-offline', age: null };
     var canControl = !!st.canControl;
-    var list = C.sortRelays(S.config.relays).filter(function (r) { return r.visible; });
+    var list = C.sortControls(S.config.controls).filter(function (r) { return r.visible; });
 
     if (!list.length) {
       grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' + icon('sliders') + '<strong>All controls are hidden</strong><span>Show controls again in Settings.</span></div>';
@@ -567,6 +578,7 @@
   }
 
   function controlCardHtml(r, now, canControl) {
+    var pumpId = findPumpControlId();
     var target = r.id;
     var confirmed = S.state[target];
     var on = !!(confirmed && confirmed.state === 'ON');
@@ -597,7 +609,7 @@
         : '<div class="cc-status st-off">' + icon('power') + 'OFF</div>';
       var sourceNames = { app: 'app', local: 'local switch', boot: 'boot', timeout: 'safety timer' };
       var sourceName = sourceNames[confirmed.source] || confirmed.source || 'controller';
-      if (target === 'relay4' && confirmed.source === 'timeout' && !on) {
+      if (target === pumpId && confirmed.source === 'timeout' && !on) {
         subHtml = '<div class="cc-sub error">Stopped by the 5-minute safety timer</div>';
       } else {
         subHtml = '<div class="cc-sub">Confirmed ' + C.relativeTime(confirmed.ts, now) + ' · ' + esc(sourceName) + '</div>';
@@ -612,8 +624,9 @@
       if (lockText) subHtml = '<div class="cc-sub">' + icon('lock') + ' ' + esc(lockText) + '</div>';
     }
 
+    var pumpId = findPumpControlId();
     var extra = '';
-    if (target === 'relay4') {
+    if (target === pumpId) {
       var ps = C.pumpStatus(confirmed, now, S.config.pump.maxRuntimeSec);
       if (ps.on) {
         var pct = Math.max(0, Math.min(100, (ps.remainingMs / ps.totalMs) * 100));
@@ -701,7 +714,8 @@
 
   function updatePumpCountdown() {
     var now = serverNow();
-    var ps = C.pumpStatus(S.state.relay4, now, (S.config && S.config.pump && S.config.pump.maxRuntimeSec) || C.PUMP_MAX_SEC);
+    var pumpId = findPumpControlId();
+    var ps = C.pumpStatus(S.state[pumpId], now, (S.config && S.config.pump && S.config.pump.maxRuntimeSec) || C.PUMP_MAX_SEC);
     if (!ps.on) return;
     var count = document.querySelector('[data-pump-count]');
     var fill = document.querySelector('[data-pump-fill]');
@@ -1037,22 +1051,18 @@
 
   /* ---------- settings ---------- */
 
-  var TARGET_HARDWARE = {
-    relay1: 'D5 · GPIO14', relay2: 'D6 · GPIO12', relay3: 'D7 · GPIO13', relay4: 'D8 · GPIO15', led: 'D4 · GPIO2'
-  };
-
   function cloneJson(obj) { return JSON.parse(JSON.stringify(obj)); }
 
   function buildSettingsDraft() {
     var cfg = S.config || C.defaultConfig();
     S.settings = {
-      relays: cloneJson(cfg.relays),
+      controls: cloneJson(cfg.controls),
       sensors: cloneJson(cfg.sensors || {}),
-      relaysDirty: false,
+      controlsDirty: false,
       sensorsDirty: false,
-      relaysSaved: false,
+      controlsSaved: false,
       sensorsSaved: false,
-      relaysError: '',
+      controlsError: '',
       sensorsError: '',
       showKey: false
     };
@@ -1074,16 +1084,25 @@
     var set = S.settings;
     var cfg = S.config;
     var ui = cfg.ui;
-    var relayRows = C.sortRelays(set.relays).map(function (r) {
-      return '<div class="edit-row" data-relay-id="' + r.id + '">' +
-        '<span class="edit-ic" data-relay-ic>' + icon(r.icon) + '</span>' +
-        '<div class="edit-fields">' +
+    var controlRows = C.sortControls(set.controls).map(function (r) {
+      return '<div class="edit-row" data-control-id="' + r.id + '">' +
+        '<span class="edit-ic" data-control-ic>' + icon(r.icon) + '</span>' +
+        '<div class="edit-fields control-fields">' +
         '<label class="mini-label">Name<input class="input" data-rfield="label" maxlength="40" value="' + esc(r.label) + '" autocomplete="off"></label>' +
-        '<label class="mini-label">Icon<select class="input" data-rfield="icon">' + iconOptions(RELAY_ICONS, r.icon) + '</select></label>' +
-        '<label class="mini-label">Order<input class="input" type="number" inputmode="numeric" min="1" max="20" data-rfield="order" value="' + esc(r.order) + '"></label>' +
+        '<label class="mini-label">Type<select class="input" data-rfield="type">' +
+        '<option value="relay"' + (r.type === 'relay' ? ' selected' : '') + '>Relay</option>' +
+        '<option value="led"' + (r.type === 'led' ? ' selected' : '') + '>LED</option>' +
+        '<option value="switch"' + (r.type === 'switch' ? ' selected' : '') + '>Switch</option>' +
+        '<option value="pump"' + (r.type === 'pump' ? ' selected' : '') + '>Pump</option>' +
+        '</select></label>' +
+        '<label class="mini-label">Pin<input class="input" type="number" inputmode="numeric" min="0" max="17" data-rfield="pin" value="' + esc(r.pin) + '"></label>' +
+        '<label class="mini-label">Icon<select class="input" data-rfield="icon">' + iconOptions(CONTROL_ICONS, r.icon) + '</select></label>' +
+        '<label class="mini-label">Order<input class="input" type="number" inputmode="numeric" min="1" max="100" data-rfield="order" value="' + esc(r.order) + '"></label>' +
         '<label class="check"><input type="checkbox" data-rfield="visible"' + (r.visible ? ' checked' : '') + '><span>Show</span></label>' +
         '</div>' +
-        '<div class="edit-extra"><span class="id-tag">' + r.id + ' · ' + TARGET_HARDWARE[r.id] + '</span></div>' +
+        '<div class="edit-extra"><span class="id-tag">' + esc(r.id) + ' · GPIO' + r.pin + ' · ' + esc(r.type) + '</span>' +
+        '<button type="button" class="icon-btn tiny danger" data-action="remove-control" data-id="' + esc(r.id) + '" aria-label="Remove ' + esc(r.label) + '" title="Remove control">' + icon('trash') + '</button>' +
+        '</div>' +
         '</div>';
     }).join('');
 
@@ -1106,9 +1125,9 @@
         '</div>';
     }).join('');
 
-    var relayHint = set.relaysError ? '<span class="save-hint" id="relayHint">' + esc(set.relaysError) + '</span>'
-      : set.relaysDirty ? '<span class="save-hint" id="relayHint">Unsaved changes</span>'
-        : set.relaysSaved ? '<span class="save-hint ok" id="relayHint">Saved</span>' : '<span class="save-hint" id="relayHint"></span>';
+    var controlHint = set.controlsError ? '<span class="save-hint" id="controlHint">' + esc(set.controlsError) + '</span>'
+      : set.controlsDirty ? '<span class="save-hint" id="controlHint">Unsaved changes</span>'
+        : set.controlsSaved ? '<span class="save-hint ok" id="controlHint">Saved</span>' : '<span class="save-hint" id="controlHint"></span>';
     var sensorHint = set.sensorsError ? '<span class="save-hint" id="sensorHint">' + esc(set.sensorsError) + '</span>'
       : set.sensorsDirty ? '<span class="save-hint" id="sensorHint">Unsaved changes</span>'
         : set.sensorsSaved ? '<span class="save-hint ok" id="sensorHint">Saved</span>' : '<span class="save-hint" id="sensorHint"></span>';
@@ -1135,9 +1154,23 @@
       '<div class="card settings-card">' +
       '<h3 class="card-title">Controls</h3>' +
       '<p class="card-desc">Rename, reorder, pick an icon or hide dashboard controls. The physical wiring and safety rules never change.</p>' +
-      '<div class="edit-list" id="editRelays">' + relayRows + '</div>' +
-      '<div class="set-actions"><button type="button" class="btn primary" id="btnSaveRelays">Save controls</button>' + relayHint +
-      (set.relaysDirty ? '<button type="button" class="btn ghost small" id="btnDiscardRelays">Discard</button>' : '') + '</div>' +
+      '<div class="edit-list" id="editControls">' + controlRows + '</div>' +
+      '<div class="set-actions"><button type="button" class="btn primary" id="btnSaveControls">Save controls</button>' + controlHint +
+      (set.controlsDirty ? '<button type="button" class="btn ghost small" id="btnDiscardControls">Discard</button>' : '') + '</div>' +
+      '</div>' +
+
+      /* Add new control */
+      '<div class="add-sensor">' +
+      '<label class="mini-label">New control ID<input class="input" data-new="id" placeholder="e.g. relay5" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>' +
+      '<label class="mini-label">Name<input class="input" data-new="label" placeholder="e.g. Garden Light" maxlength="40" autocomplete="off"></label>' +
+      '<label class="mini-label">Type<select class="input" data-new="type">' +
+      '<option value="relay">Relay</option>' +
+      '<option value="led">LED</option>' +
+      '<option value="switch">Switch</option>' +
+      '<option value="pump">Pump</option>' +
+      '</select></label>' +
+      '<label class="mini-label">Pin<input class="input" data-new="pin" type="number" inputmode="numeric" min="0" max="17" placeholder="e.g. 14"></label>' +
+      '<button type="button" class="btn" id="btnAddControl">' + icon('plus') + 'Add</button>' +
       '</div>' +
 
       /* Sensors */
@@ -1162,7 +1195,7 @@
       '<div class="pump-fact">' + icon('clock') + '<div><strong>Maximum continuous run: 5 minutes (300 seconds).</strong> The controller stops the pump by itself and raises an alert.</div></div>' +
       '<div class="pump-fact">' + icon('lock') + '<div><strong>Fixed limit.</strong> It cannot be disabled or extended from the app.</div></div>' +
       '<div class="pump-fact">' + icon('alert') + '<div><strong>Fresh commands only.</strong> Remote ON commands older than 30 seconds are rejected; OFF always works.</div></div>' +
-      '<div class="pump-fact">' + icon('shieldCheck') + '<div><strong>Safe power loss.</strong> After a reboot every relay starts OFF and the pump never restarts by itself.</div></div>' +
+      '<div class="pump-fact">' + icon('shieldCheck') + '<div><strong>Safe power loss.</strong> After a reboot every control starts OFF and the pump never restarts by itself.</div></div>' +
       '</div>' +
       '</div>' +
 
@@ -1207,14 +1240,16 @@
   function readSettingsDom() {
     var set = S.settings;
     if (!set) return;
-    $$('#editRelays .edit-row').forEach(function (row) {
-      var id = row.getAttribute('data-relay-id');
-      var r = set.relays[id];
+    $$('#editControls .edit-row').forEach(function (row) {
+      var id = row.getAttribute('data-control-id');
+      var r = set.controls[id];
       if (!r) return;
       var l = row.querySelector('[data-rfield="label"]'); if (l) r.label = l.value;
       var ic = row.querySelector('[data-rfield="icon"]'); if (ic) r.icon = ic.value;
       var o = row.querySelector('[data-rfield="order"]'); if (o) { var rn = Number(o.value); r.order = isFinite(rn) && o.value !== '' ? rn : NaN; }
       var v = row.querySelector('[data-rfield="visible"]'); if (v) r.visible = v.checked;
+      var t = row.querySelector('[data-rfield="type"]'); if (t) r.type = t.value;
+      var p = row.querySelector('[data-rfield="pin"]'); if (p) { var pn = Number(p.value); r.pin = isFinite(pn) && pn >= 0 && pn <= 17 ? pn : NaN; }
     });
     $$('#editSensors .edit-row').forEach(function (row) {
       var id = row.getAttribute('data-sensor-id');
@@ -1234,9 +1269,9 @@
     var set = S.settings;
     if (!set) return;
     S.settingsTouched = true;
-    if (kind === 'relays') {
-      set.relaysDirty = true; set.relaysSaved = false; set.relaysError = '';
-      var hint = $('#relayHint');
+    if (kind === 'controls') {
+      set.controlsDirty = true; set.controlsSaved = false; set.controlsError = '';
+      var hint = $('#controlHint');
       if (hint) { hint.textContent = 'Unsaved changes'; hint.classList.remove('ok'); }
       if (!set.discardShown) { /* Discard button appears on next render */ }
     } else {
@@ -1253,7 +1288,7 @@
     var next = { theme: ui.theme, accent: ui.accent };
     S.config.ui = next;
     applyTheme(next);
-    var cfg = C.buildConfigForSave({ relays: S.config.relays, sensors: S.config.sensors, pump: S.config.pump, ui: next });
+    var cfg = C.buildConfigForSave({ controls: S.config.controls, sensors: S.config.sensors, pump: S.config.pump, ui: next });
     S.base.child('config').set(cfg).then(function () {
       // The listener will refresh S.config; re-render only if needed.
       if (S.tab === 'settings') {
@@ -1277,30 +1312,30 @@
     return errors.length > 2 ? errors.slice(0, 2).join(' · ') + ' (+' + (errors.length - 2) + ' more)' : errors.join(' · ');
   }
 
-  function saveRelaysFromSettings() {
+  function saveControlsFromSettings() {
     var set = S.settings;
     if (!set || !S.base || !S.config) return;
     readSettingsDom();
-    var cfg = C.buildConfigForSave({ relays: set.relays, sensors: S.config.sensors, pump: S.config.pump, ui: S.config.ui });
+    var cfg = C.buildConfigForSave({ controls: set.controls, sensors: S.config.sensors, pump: S.config.pump, ui: S.config.ui });
     var check = C.validateConfig(cfg);
     if (!check.ok) {
-      set.relaysError = sectionErrorsToText(check.errors);
-      toast(set.relaysError, 'error');
+      set.controlsError = sectionErrorsToText(check.errors);
+      toast(set.controlsError, 'error');
       renderSettings();
       return;
     }
-    set.relaysError = '';
-    var btn = $('#btnSaveRelays'); if (btn) btn.disabled = true;
+    set.controlsError = '';
+    var btn = $('#btnSaveControls'); if (btn) btn.disabled = true;
     S.base.child('config').set(cfg).then(function () {
-      set.relays = cloneJson(cfg.relays);
-      set.relaysDirty = false; set.relaysSaved = true;
+      set.controls = cloneJson(cfg.controls);
+      set.controlsDirty = false; set.controlsSaved = true;
       S.settingsTouched = !!set.sensorsDirty;
       logEvent('Control settings updated', 'info');
       toast('Controls saved', 'success');
       renderSettings();
     }).catch(function (err) {
-      set.relaysError = 'Save failed: ' + (err && err.message ? err.message : 'connection problem');
-      toast(set.relaysError, 'error');
+      set.controlsError = 'Save failed: ' + (err && err.message ? err.message : 'connection problem');
+      toast(set.controlsError, 'error');
       renderSettings();
     });
   }
@@ -1309,7 +1344,7 @@
     var set = S.settings;
     if (!set || !S.base || !S.config) return;
     readSettingsDom();
-    var cfg = C.buildConfigForSave({ relays: S.config.relays, sensors: set.sensors, pump: S.config.pump, ui: S.config.ui });
+    var cfg = C.buildConfigForSave({ controls: S.config.controls, sensors: set.sensors, pump: S.config.pump, ui: S.config.ui });
     var check = C.validateConfig(cfg);
     if (!check.ok) {
       set.sensorsError = sectionErrorsToText(check.errors);
@@ -1322,7 +1357,7 @@
     S.base.child('config').set(cfg).then(function () {
       set.sensors = cloneJson(cfg.sensors || {});
       set.sensorsDirty = false; set.sensorsSaved = true;
-      S.settingsTouched = !!set.relaysDirty;
+      S.settingsTouched = !!set.controlsDirty;
       logEvent('Sensor settings updated', 'info');
       toast('Sensors saved', 'success');
       // Keep the currently selected history sensor valid
@@ -1373,17 +1408,59 @@
     renderSettings();
   }
 
+  function addControlFromSettings() {
+    var set = S.settings;
+    if (!set) return;
+    readSettingsDom();
+    var idEl = $('[data-new="id"]'), labelEl = $('[data-new="label"]'), typeEl = $('[data-new="type"]'), pinEl = $('[data-new="pin"]');
+    var id = (idEl && idEl.value || '').trim();
+    var label = (labelEl && labelEl.value || '').trim();
+    var type = (typeEl && typeEl.value || 'relay').trim();
+    var pin = Number(pinEl && pinEl.value || '');
+    if (!C.CONTROL_ID_RE.test(id)) { toast('Control ID must start with a letter and use only letters, numbers and _ (max 20).', 'error'); return; }
+    if (set.controls[id]) { toast('A control with ID "' + id + '" already exists.', 'error'); return; }
+    if (Object.keys(set.controls).length >= C.MAX_CONTROLS) { toast('Maximum ' + C.MAX_CONTROLS + ' controls reached.', 'error'); return; }
+    if (!label) { toast('Enter a name for the new control.', 'error'); return; }
+    if (label.length > 40) label = label.slice(0, 40);
+    if (!C.CONTROL_TYPE_RE.test(type)) { toast('Invalid control type.', 'error'); return; }
+    if (!C.isFiniteNumber(pin) || pin < 0 || pin > 17) { toast('Pin must be a number between 0 and 17.', 'error'); return; }
+    // Check for duplicate pin
+    Object.keys(set.controls).forEach(function (k) {
+      if (set.controls[k].pin === pin) { toast('GPIO ' + pin + ' is already used by "' + set.controls[k].label + '".', 'error'); throw new Error('dup pin'); }
+    });
+    var maxOrder = 0;
+    Object.keys(set.controls).forEach(function (k) { var o = Number(set.controls[k].order) || 0; if (o > maxOrder) maxOrder = o; });
+    set.controls[id] = { label: label, type: type, pin: pin, icon: 'gauge', order: Math.min(100, maxOrder + 1), visible: true };
+    set.controlsDirty = true; set.controlsSaved = false; set.controlsError = '';
+    S.settingsTouched = true;
+    toast('Control slot added — press Save controls to apply', 'info');
+    renderSettings();
+  }
+
+  function removeControlFromSettings(id) {
+    var set = S.settings;
+    if (!set) return;
+    readSettingsDom();
+    var c = set.controls[id];
+    if (!c) return;
+    if (!window.confirm('Remove control "' + c.label + '" from the dashboard settings?')) return;
+    delete set.controls[id];
+    set.controlsDirty = true; set.controlsSaved = false; set.controlsError = '';
+    S.settingsTouched = true;
+    renderSettings();
+  }
+
   function discardSettings(kind) {
     var set = S.settings;
     if (!set || !S.config) return;
-    if (kind === 'relays') {
-      set.relays = cloneJson(S.config.relays);
-      set.relaysDirty = false; set.relaysSaved = false; set.relaysError = '';
+    if (kind === 'controls') {
+      set.controls = cloneJson(S.config.controls);
+      set.controlsDirty = false; set.controlsSaved = false; set.controlsError = '';
     } else {
       set.sensors = cloneJson(S.config.sensors || {});
       set.sensorsDirty = false; set.sensorsSaved = false; set.sensorsError = '';
     }
-    S.settingsTouched = !!(set.relaysDirty || set.sensorsDirty);
+    S.settingsTouched = !!(set.controlsDirty || set.sensorsDirty);
     renderSettings();
   }
 
@@ -1501,8 +1578,8 @@
   }
 
   function showDiscardIfNeeded(kind) {
-    var hintId = kind === 'relays' ? 'relayHint' : 'sensorHint';
-    var btnId = kind === 'relays' ? 'btnDiscardRelays' : 'btnDiscardSensors';
+    var hintId = kind === 'controls' ? 'controlHint' : 'sensorHint';
+    var btnId = kind === 'controls' ? 'btnDiscardControls' : 'btnDiscardSensors';
     if (document.getElementById(btnId)) return;
     var hint = document.getElementById(hintId);
     if (!hint || !hint.parentElement) return;
@@ -1524,17 +1601,17 @@
       return;
     }
     if (t.hasAttribute && t.hasAttribute('data-new')) return;
-    var relayRow = t.closest ? t.closest('#editRelays .edit-row') : null;
+    var controlRow = t.closest ? t.closest('#editControls .edit-row') : null;
     var sensorRow = t.closest ? t.closest('#editSensors .edit-row') : null;
-    if (relayRow) {
+    if (controlRow) {
       readSettingsDom();
       if (t.getAttribute('data-rfield') === 'icon') {
-        var r = S.settings.relays[relayRow.getAttribute('data-relay-id')];
-        var ic = relayRow.querySelector('[data-relay-ic]');
+        var r = S.settings.controls[controlRow.getAttribute('data-control-id')];
+        var ic = controlRow.querySelector('[data-control-ic]');
         if (ic && r) ic.innerHTML = icon(r.icon);
       }
-      markSettingsDirty('relays');
-      showDiscardIfNeeded('relays');
+      markSettingsDirty('controls');
+      showDiscardIfNeeded('controls');
     } else if (sensorRow) {
       readSettingsDom();
       if (t.getAttribute('data-sfield') === 'icon') {
@@ -1558,6 +1635,7 @@
       if (action === 'toggle') { handleToggle(el.getAttribute('data-target'), false); return; }
       if (action === 'retry') { handleToggle(el.getAttribute('data-target'), true); return; }
       if (action === 'remove-sensor') { removeSensorFromSettings(el.getAttribute('data-id')); return; }
+      if (action === 'remove-control') { removeControlFromSettings(el.getAttribute('data-id')); return; }
     }
     if ((el = t.closest('[data-history-sensor]'))) {
       var sid = el.getAttribute('data-history-sensor');
@@ -1585,11 +1663,12 @@
     }
     if (t.closest('#btnRevealKey')) { readSettingsDom(); S.settings.showKey = !S.settings.showKey; renderSettings(); return; }
     if (t.closest('#btnCopyKey')) { copyText(S.farmKey || '', 'Farm key copied'); return; }
-    if (t.closest('#btnSaveRelays')) { saveRelaysFromSettings(); return; }
+    if (t.closest('#btnSaveControls')) { saveControlsFromSettings(); return; }
     if (t.closest('#btnSaveSensors')) { saveSensorsFromSettings(); return; }
-    if (t.closest('#btnDiscardRelays')) { readSettingsDom(); discardSettings('relays'); return; }
+    if (t.closest('#btnDiscardControls')) { readSettingsDom(); discardSettings('controls'); return; }
     if (t.closest('#btnDiscardSensors')) { readSettingsDom(); discardSettings('sensors'); return; }
     if (t.closest('#btnAddSensor')) { addSensorFromSettings(); return; }
+    if (t.closest('#btnAddControl')) { addControlFromSettings(); return; }
     if (t.closest('#btnResetConfig')) { resetAllSettings(); return; }
     if (t.closest('#btnChangeKey')) {
       if (!window.confirm('Remove the farm key from this phone? You will need to enter it again to reconnect.')) return;
