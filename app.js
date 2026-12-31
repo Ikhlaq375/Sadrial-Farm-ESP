@@ -314,10 +314,10 @@
   function confirmPendingFromState(target) {
     var p = S.pending[target];
     var st = S.state[target];
-    if (!p || !st) return;
-    // state.cmd is the source ("app|local|boot|timeout"), not the command id.
-    // Confirm when the state value matches the requested action.
-    if (st.state === p.action) {
+    var a = S.ack[target];
+    if (!p || !st || !a) return;
+    // Confirm only when state value matches AND ack cmdId matches AND ack is APPLIED.
+    if (st.state === p.action && a.cmd === p.cmdId && a.state === 'APPLIED') {
       delete S.pending[target];
       logEvent('Command ' + p.action + ' on ' + targetLabel(target) + ' confirmed by the controller', 'info');
     }
@@ -1552,7 +1552,7 @@
   }
 
   function handleToggle(target, isRetry) {
-    if (C.TARGETS.indexOf(target) === -1) return;
+    if (!S.config || !S.config.controls || !S.config.controls[target]) return;
     var confirmed = S.state[target];
     var curOn = !!(confirmed && confirmed.state === 'ON');
     var p = S.pending[target];
