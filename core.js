@@ -1,6 +1,13 @@
 /* Sadrial Farm — core pure helpers.
    Shared by the PWA (browser global SadrialCore) and Node unit tests (module.exports).
-   No DOM, no Firebase, no network access in this file. */
+   No DOM, no Firebase, no network access in this file.
+
+   Controls are now dynamic: defined in /config/controls on Firebase.
+   Each control has: id, label, icon, order, visible, type, pin.
+   The PWA reads controls from config and renders UI dynamically.
+   Arduino firmware reads the same config and sets up pins automatically.
+   No code changes needed to add/remove controls.
+*/
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -10,8 +17,10 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var TARGETS = ['relay1', 'relay2', 'relay3', 'relay4', 'led'];
-  var TARGET_ORDER = { relay1: 0, relay2: 1, relay3: 2, relay4: 3, led: 4 };
+  /* Dynamic controls — populated from Firebase config at runtime.
+     Default is empty; the PWA merges server config into this list. */
+  var TARGETS = [];
+  var TARGET_ORDER = {};
   var SOURCES = ['app', 'local', 'boot', 'timeout'];
   var PUMP_MAX_SEC = 300;
   var ONLINE_THRESHOLD_MS = 55000;
@@ -19,10 +28,14 @@
   var PENDING_TIMEOUT_MS = 8000;
   var HISTORY_RETENTION_DAYS = 30;
   var MAX_SENSORS = 16;
+  var MAX_CONTROLS = 32;
   var SENSOR_ID_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,19}$/;
+  var CONTROL_ID_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,19}$/;
   var HEX_ID_RE = /^[a-f0-9]{8,16}$/;
   var FARM_KEY_RE = /^[A-Za-z0-9_-]{8,80}$/;
   var ACCENT_RE = /^#[0-9a-fA-F]{6}$/;
+  var CONTROL_TYPE_RE = /^(relay|led|switch|pump)$/;
+  var PIN_RE = /^(0|[1-9]|1[0-7])$/;  /* GPIO 0-17 */
 
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -106,13 +119,7 @@
 
   function defaultConfig() {
     return {
-      relays: {
-        relay1: { label: 'Lights', order: 1, icon: 'light', visible: true },
-        relay2: { label: 'Fans', order: 2, icon: 'fan', visible: true },
-        relay3: { label: 'Bruder Heater', order: 3, icon: 'heater', visible: true },
-        relay4: { label: 'Water Pump', order: 4, icon: 'pump', visible: true },
-        led: { label: 'Status LED', order: 5, icon: 'led', visible: true }
-      },
+      controls: {},
       sensors: {
         temp: { label: 'Temperature', unit: '°C', order: 1, icon: 'thermometer', visible: true, type: 'simulated', low: 15, high: 35 },
         humidity: { label: 'Humidity', unit: '%', order: 2, icon: 'droplet', visible: true, type: 'simulated', low: 30, high: 80 },
@@ -124,14 +131,16 @@
     };
   }
 
-  function normalizeRelay(id, raw) {
-    var d = defaultConfig().relays[id];
-    if (!raw || typeof raw !== 'object') return { label: d.label, order: d.order, icon: d.icon, visible: true };
+  function normalizeControl(id, raw) {
+    var d = { label: id, order: 1, icon: 'gauge', visible: true, type: 'relay', pin: 2 };
+    if (!raw || typeof raw !== 'object') return d;
     return {
       label: typeof raw.label === 'string' && raw.label.length ? raw.label.slice(0, 40) : d.label,
-      order: isFiniteNumber(raw.order) ? Math.min(20, Math.max(1, Math.round(raw.order))) : d.order,
+      order: isFiniteNumber(raw.order) ? Math.min(100, Math.max(1, Math.round(raw.order))) : d.order,
       icon: typeof raw.icon === 'string' && raw.icon.length ? raw.icon.slice(0, 24) : d.icon,
-      visible: raw.visible !== false
+      visible: raw.visible !== false,
+      type: typeof raw.type === 'string' && CONTROL_TYPE_RE.test(raw.type) ? raw.type : d.type,
+      pin: isFiniteNumber(raw.pin) && raw.pin >= 0 && raw.pin <= 17 ? Math.round(raw.pin) : d.pin
     };
   }
 
@@ -152,18 +161,31 @@
   function normalizeConfig(raw) {
     var d = defaultConfig();
     if (!raw || typeof raw !== 'object') return d;
-    var out = { relays: {}, sensors: {}, pump: { maxRuntimeSec: PUMP_MAX_SEC }, ui: { theme: 'dark', accent: '#22c55e' } };
-    TARGETS.forEach(function (id) {
-      var def = d.relays[id];
-      var r = raw.relays && typeof raw.relays === 'object' ? raw.relays[id] : null;
-      out.relays[id] = r ? normalizeRelay(id, r) : { label: def.label, order: def.order, icon: def.icon, visible: true };
+    var out = { controls: {}, sensors: {}, pump: { maxRuntimeSec: PUMP_MAX_SEC }, ui: { theme: 'dark', accent: '#22c55e' } };
+
+    /* Normalize controls from server config */
+    if (raw.controls && typeof raw.controls === 'object') {
+      Object.keys(raw.controls).forEach(function (id) {
+        if (!CONTROL_ID_RE.test(id) || Object.keys(out.controls).length >= MAX_CONTROLS) return;
+        if (raw.controls[id] && typeof raw.controls[id] === 'object') {
+          out.controls[id] = normalizeControl(id, raw.controls[id]);
+          TARGET_ORDER[id] = out.controls[id].order;
+        }
+      });
+    }
+
+    /* Rebuild TARGETS array sorted by order */
+    TARGETS = Object.keys(out.controls).sort(function (a, b) {
+      return out.controls[a].order - out.controls[b].order || (a < b ? -1 : a > b ? 1 : 0);
     });
+
     if (raw.sensors && typeof raw.sensors === 'object') {
       Object.keys(raw.sensors).forEach(function (id) {
         if (!SENSOR_ID_RE.test(id) || Object.keys(out.sensors).length >= MAX_SENSORS) return;
         if (raw.sensors[id] && typeof raw.sensors[id] === 'object') out.sensors[id] = normalizeSensor(id, raw.sensors[id]);
       });
     }
+
     var ui = raw.ui && typeof raw.ui === 'object' ? raw.ui : {};
     out.ui.theme = (ui.theme === 'light' || ui.theme === 'system') ? ui.theme : 'dark';
     out.ui.accent = (typeof ui.accent === 'string' && ACCENT_RE.test(ui.accent)) ? ui.accent.toLowerCase() : '#22c55e';
@@ -171,18 +193,23 @@
     return out;
   }
 
-  /* Build the exact object stored at /config (optional empty sensors omitted). */
+  /* Build the exact object stored at /config (controls + pump + ui + optional sensors). */
   function buildConfigForSave(cfg) {
-    var out = { relays: {}, pump: { maxRuntimeSec: PUMP_MAX_SEC }, ui: { theme: 'dark', accent: '#22c55e' } };
-    TARGETS.forEach(function (id) {
-      var r = (cfg.relays && cfg.relays[id]) || {};
-      out.relays[id] = {
-        label: String(r.label == null ? '' : r.label).trim().slice(0, 40),
-        order: Math.round(Number(r.order)),
-        icon: String(r.icon == null ? '' : r.icon).trim().slice(0, 24),
-        visible: r.visible !== false
+    var out = { controls: {}, pump: { maxRuntimeSec: PUMP_MAX_SEC }, ui: { theme: 'dark', accent: '#22c55e' } };
+
+    var ctrls = cfg.controls && typeof cfg.controls === 'object' ? cfg.controls : {};
+    Object.keys(ctrls).forEach(function (id) {
+      var c = ctrls[id] || {};
+      out.controls[id] = {
+        label: String(c.label == null ? '' : c.label).trim().slice(0, 40),
+        order: Math.round(Number(c.order)),
+        icon: String(c.icon == null ? '' : c.icon).trim().slice(0, 24),
+        visible: c.visible !== false,
+        type: String(c.type == null ? 'relay' : c.type).trim().slice(0, 8),
+        pin: Math.round(Number(c.pin))
       };
     });
+
     var sensors = cfg.sensors && typeof cfg.sensors === 'object' ? cfg.sensors : {};
     var ids = Object.keys(sensors);
     if (ids.length) {
@@ -203,6 +230,7 @@
       });
       out.sensors = sOut;
     }
+
     var ui = cfg.ui || {};
     out.ui = {
       theme: (ui.theme === 'light' || ui.theme === 'system') ? ui.theme : 'dark',
@@ -211,29 +239,33 @@
     return out;
   }
 
-  /* Client-side mirror of the database rules for /config. */
+  /* Client-side mirror of the database rules for /config/controls. */
   function validateConfig(cfg) {
     var errors = [];
     if (!cfg || typeof cfg !== 'object') return { ok: false, errors: ['Config is empty'] };
-    var relays = cfg.relays || {};
-    var relayIds = Object.keys(relays);
-    if (relayIds.length !== 5) errors.push('Exactly 5 controls are required');
-    TARGETS.forEach(function (id) {
-      var r = relays[id];
-      if (!r) { errors.push('Missing control: ' + id); return; }
-      if (typeof r.label !== 'string' || r.label.length < 1 || r.label.length > 40) errors.push('Control "' + id + '": name must be 1-40 characters');
-      if (!isFiniteNumber(r.order) || r.order < 1 || r.order > 20) errors.push('Control "' + id + '": order must be 1-20');
-      if (typeof r.icon !== 'string' || r.icon.length < 1 || r.icon.length > 24) errors.push('Control "' + id + '": choose an icon');
-      if (typeof r.visible !== 'boolean') errors.push('Control "' + id + '": visibility must be on/off');
-      if (Object.keys(r).length !== 4) errors.push('Control "' + id + '": unexpected fields');
+    var controls = cfg.controls || {};
+    var ctrlIds = Object.keys(controls);
+    if (ctrlIds.length < 1) errors.push('At least one control is required');
+    if (ctrlIds.length > MAX_CONTROLS) errors.push('Maximum ' + MAX_CONTROLS + ' controls allowed');
+    ctrlIds.forEach(function (id) {
+      var c = controls[id];
+      if (!c) { errors.push('Missing control: ' + id); return; }
+      if (!CONTROL_ID_RE.test(id)) errors.push('Control id "' + id + '": use letters, numbers, _ (start with a letter, max 20)');
+      if (typeof c.label !== 'string' || c.label.length < 1 || c.label.length > 40) errors.push('Control "' + id + '": name must be 1-40 characters');
+      if (!isFiniteNumber(c.order) || c.order < 1 || c.order > 100) errors.push('Control "' + id + '": order must be 1-100');
+      if (typeof c.icon !== 'string' || c.icon.length < 1 || c.icon.length > 24) errors.push('Control "' + id + '": choose an icon');
+      if (typeof c.visible !== 'boolean') errors.push('Control "' + id + '": visibility must be on/off');
+      if (typeof c.type !== 'string' || !CONTROL_TYPE_RE.test(c.type)) errors.push('Control "' + id + '": type must be relay, led, switch, or pump');
+      if (!isFiniteNumber(c.pin) || c.pin < 0 || c.pin > 17) errors.push('Control "' + id + '": pin must be 0-17');
+      if (Object.keys(c).length !== 6) errors.push('Control "' + id + '": expected 6 fields (label, order, icon, visible, type, pin)');
     });
     var sensors = cfg.sensors;
     if (sensors !== undefined) {
       if (!sensors || typeof sensors !== 'object') errors.push('Sensors must be an object');
       else {
-        var ids = Object.keys(sensors);
-        if (ids.length < 1 || ids.length > MAX_SENSORS) errors.push('Keep between 1 and ' + MAX_SENSORS + ' sensors (or hide unused ones)');
-        ids.forEach(function (id) {
+        var sIds = Object.keys(sensors);
+        if (sIds.length < 1 || sIds.length > MAX_SENSORS) errors.push('Keep between 1 and ' + MAX_SENSORS + ' sensors');
+        sIds.forEach(function (id) {
           var s = sensors[id];
           if (!SENSOR_ID_RE.test(id)) errors.push('Sensor id "' + id + '": use letters, numbers, _ (start with a letter, max 20)');
           if (typeof s.label !== 'string' || s.label.length < 1 || s.label.length > 40) errors.push('Sensor "' + id + '": name must be 1-40 characters');
@@ -255,25 +287,28 @@
     if (ui.theme !== 'dark' && ui.theme !== 'light' && ui.theme !== 'system') errors.push('Theme must be dark, light or system');
     if (typeof ui.accent !== 'string' || !ACCENT_RE.test(ui.accent)) errors.push('Accent must be a #rrggbb color');
     if (Object.keys(ui).length !== 2) errors.push('Unexpected appearance fields');
-    var expectedTop = sensors === undefined ? 3 : 4;
-    if (Object.keys(cfg).length !== expectedTop) errors.push('Unexpected config fields');
+    var expectedTop = 4; /* controls, pump, ui, optional sensors */
+    if (cfg.sensors === undefined && Object.keys(cfg).length !== 3) errors.push('Unexpected config fields');
+    if (cfg.sensors !== undefined && Object.keys(cfg).length !== 4) errors.push('Unexpected config fields');
     return { ok: errors.length === 0, errors: errors };
   }
 
   /* ---------- sorting ---------- */
 
-  function sortRelays(relays) {
+  function sortControls(controls) {
     return TARGETS.map(function (id) {
-      var r = (relays && relays[id]) || {};
+      var c = (controls && controls[id]) || {};
       return {
         id: id,
-        label: r.label || id,
-        order: isFiniteNumber(r.order) ? r.order : TARGET_ORDER[id] + 1,
-        icon: r.icon || 'gauge',
-        visible: r.visible !== false
+        label: c.label || id,
+        order: isFiniteNumber(c.order) ? c.order : (TARGET_ORDER[id] || 99),
+        icon: c.icon || 'gauge',
+        visible: c.visible !== false,
+        type: c.type || 'relay',
+        pin: c.pin
       };
     }).sort(function (a, b) {
-      return a.order - b.order || TARGET_ORDER[a.id] - TARGET_ORDER[b.id];
+      return a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     });
   }
 
@@ -344,7 +379,7 @@
     if (age <= ONLINE_THRESHOLD_MS && age >= -15000) {
       return { level: 'online', code: 'online', label: 'Online', canControl: true, age: Math.max(0, age) };
     }
-    return { level: 'warning', code: 'esp-offline', label: 'Controller offline', canControl: false, age: Math.max(0, age) };
+    return { level: 'warning', code: 'esp-offline', label: 'Controller offline', age: Math.max(0, age) };
   }
 
   function pumpStatus(stateEntry, now, maxSec) {
@@ -432,7 +467,6 @@
 
   /* ---------- history ---------- */
 
-  /* Minute bucket key = epoch milliseconds rounded down to the minute (13 digits). */
   function historyKey(ms) {
     var bucket = Math.floor(ms / 60000) * 60000;
     return String(bucket).padStart(13, '0');
@@ -485,7 +519,7 @@
         ? 'Command expired before it reached the controller. OFF commands are never expired by the controller.'
         : 'Command expired before it reached the controller (ON commands must be under 30 s old).';
     }
-    if (r === 'pump_no_auto_restore') return 'The water pump is never restarted automatically after a reboot.';
+    if (r === 'pump_no_auto_restore') return 'The pump is never restarted automatically after a reboot.';
     if (r === 'ok') return '';
     if (r === 'already_on' || r === 'already_off') return '';
     return reason ? 'Controller reason: ' + reason : 'Command was rejected by the controller.';
@@ -508,7 +542,14 @@
     PENDING_TIMEOUT_MS: PENDING_TIMEOUT_MS,
     HISTORY_RETENTION_DAYS: HISTORY_RETENTION_DAYS,
     MAX_SENSORS: MAX_SENSORS,
+    MAX_CONTROLS: MAX_CONTROLS,
     SENSOR_ID_RE: SENSOR_ID_RE,
+    CONTROL_ID_RE: CONTROL_ID_RE,
+    HEX_ID_RE: HEX_ID_RE,
+    FARM_KEY_RE: FARM_KEY_RE,
+    ACCENT_RE: ACCENT_RE,
+    CONTROL_TYPE_RE: CONTROL_TYPE_RE,
+    PIN_RE: PIN_RE,
     isFiniteNumber: isFiniteNumber,
     formatClock: formatClock,
     formatDateTime: formatDateTime,
@@ -523,7 +564,7 @@
     normalizeConfig: normalizeConfig,
     buildConfigForSave: buildConfigForSave,
     validateConfig: validateConfig,
-    sortRelays: sortRelays,
+    sortControls: sortControls,
     sortSensors: sortSensors,
     validateFarmKey: validateFarmKey,
     maskFarmKey: maskFarmKey,
