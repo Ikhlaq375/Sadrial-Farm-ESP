@@ -1222,6 +1222,7 @@
         : 'the board IP address appears here once the controller checks in.') + '</p>' +
       '<div class="settings-actions-row">' +
       '<button type="button" class="btn" id="btnForceReconcile">' + icon('refresh') + 'Force Reconcile</button>' +
+      '<button type="button" class="btn" id="btnSyncCloud">' + icon('refresh') + 'Sync from Cloud</button>' +
       '<button type="button" class="btn" id="btnResetConfig">' + icon('refresh') + 'Reset settings</button>' +
       '<button type="button" class="btn danger" id="btnChangeKey">' + icon('x') + 'Change farm key</button>' +
       '</div>' +
@@ -1678,6 +1679,29 @@
     hint.parentElement.appendChild(b);
   }
 
+  /* Force re-read config from Firebase - used when settings are out of sync */
+  function forceReconcile() {
+    if (!S.base || !S.farmKey) return;
+    toast('Refreshing config from cloud...', 'info');
+    S.base.child('config').once('value').then(function (snap) {
+      var raw = snap.val();
+      if (raw == null) {
+        S.config = C.defaultConfig();
+      } else {
+        S.config = C.normalizeConfig(raw);
+        S.configLoaded = true;
+        applyTheme(S.config.ui);
+      }
+      S.configLoaded = true;
+      buildSettingsDraft();
+      renderAll();
+      renderSettings();
+      toast('Config synced from cloud', 'success');
+    }).catch(function (err) {
+      toast('Sync failed: ' + (err && err.message ? err.message : 'connection error'), 'error');
+    });
+  }
+
   function onSettingsFormEvent(e) {
     var t = e.target;
     if (!t || !S.settings || !S.config) return;
@@ -1760,6 +1784,7 @@
     if (t.closest('#btnAddSensor')) { addSensorFromSettings(); return; }
     if (t.closest('#btnAddControl')) { addControlFromSettings(); return; }
     if (t.closest('#btnForceReconcile')) { forceReconcile(); return; }
+    if (t.closest('#btnSyncCloud')) { forceReconcile(); return; }
     if (t.closest('#btnResetConfig')) { resetAllSettings(); return; }
     if (t.closest('#btnChangeKey')) {
       if (!window.confirm('Remove the farm key from this phone? You will need to enter it again to reconnect.')) return;
@@ -1794,27 +1819,47 @@
       if (timer) clearTimeout(timer);
       connectToFarm(key);
     }
-    timer = setTimeout(finish, 4000);
+    timer = setTimeout(finish, 5000);
     try {
-      if (!window.firebase) throw new Error('Firebase SDK not loaded');
-      if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(window.SADRIAL_FIREBASE_CONFIG);
+      if (!window.firebase) throw new Error('Firebase SDK not loaded - check internet connection');
+      if (!firebase.apps || !firebase.apps.length) {
+        try { firebase.initializeApp(window.SADRIAL_FIREBASE_CONFIG); }
+        catch (e) { throw new Error('Firebase init failed: ' + (e && e.message ? e.message : 'unknown error')); }
+      }
       var testDb = firebase.database();
-      testDb.ref('farms/' + key + '/device/lastSeen').once('value').then(function () { finish(); }).catch(function (err) {
+      testDb.ref('farms/' + key + '/device/lastSeen').once('value').then(function (snap) {
         if (finished) return;
         finished = true;
         if (timer) clearTimeout(timer);
-        if (err && err.code === 'PERMISSION_DENIED') {
+        if (snap.val() === null && snap.key) {
+          // Path exists but no data - this is OK, farm key is valid
+          connectToFarm(key);
+        } else {
+          connectToFarm(key);
+        }
+      }).catch(function (err) {
+        if (finished) return;
+        finished = true;
+        if (timer) clearTimeout(timer);
+        var errCode = err && err.code ? err.code : 'unknown';
+        var errMsg = err && err.message ? err.message : 'unknown error';
+        if (errCode === 'PERMISSION_DENIED') {
           btn.disabled = false; btn.textContent = 'Connect to farm';
-          errEl.textContent = 'This farm key was not accepted. Check the key with your farm owner and try again.';
+          errEl.textContent = 'Permission denied on Firebase. Check: 1) Farm key is correct, 2) Internet connection is active, 3) Firebase project rules allow access. Error: ' + errMsg;
+          errEl.hidden = false;
+        } else if (errCode === 'PERMISSION_DENIED' || errMsg.includes('permission')) {
+          btn.disabled = false; btn.textContent = 'Connect to farm';
+          errEl.textContent = 'Firebase permission denied. Check your internet connection and farm key.';
           errEl.hidden = false;
         } else {
+          // For other errors (network, CORS, etc.), try to connect anyway
           connectToFarm(key);
         }
       });
     } catch (err) {
       if (timer) clearTimeout(timer);
       btn.disabled = false; btn.textContent = 'Connect to farm';
-      errEl.textContent = 'Could not start the cloud connection: ' + (err && err.message ? err.message : 'unknown error');
+      errEl.textContent = 'Connection error: ' + (err && err.message ? err.message : 'unknown error');
       errEl.hidden = false;
     }
   }
