@@ -1805,8 +1805,8 @@
       }
     });
 
-    /* Auto-maintenance: detect stale desired every 30 seconds */
-    if (Math.floor(now / 1000) % 30 === 0) {
+    /* Auto-maintenance: detect stale desired every 10 seconds */
+    if (Math.floor(now / 1000) % 10 === 0) {
       if (detectAndClearStaleDesired()) changed = true;
     }
 
