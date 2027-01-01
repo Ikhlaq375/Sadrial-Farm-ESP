@@ -1217,6 +1217,7 @@
         ? 'on the farm WiFi open <b>http://' + esc(S.device.ip) + '/</b> in any browser to control the board without internet.'
         : 'the board IP address appears here once the controller checks in.') + '</p>' +
       '<div class="settings-actions-row">' +
+      '<button type="button" class="btn" id="btnForceReconcile">' + icon('refresh') + 'Force Reconcile</button>' +
       '<button type="button" class="btn" id="btnResetConfig">' + icon('refresh') + 'Reset settings</button>' +
       '<button type="button" class="btn danger" id="btnChangeKey">' + icon('x') + 'Change farm key</button>' +
       '</div>' +
@@ -1669,6 +1670,7 @@
     if (t.closest('#btnDiscardSensors')) { readSettingsDom(); discardSettings('sensors'); return; }
     if (t.closest('#btnAddSensor')) { addSensorFromSettings(); return; }
     if (t.closest('#btnAddControl')) { addControlFromSettings(); return; }
+    if (t.closest('#btnForceReconcile')) { forceReconcile(); return; }
     if (t.closest('#btnResetConfig')) { resetAllSettings(); return; }
     if (t.closest('#btnChangeKey')) {
       if (!window.confirm('Remove the farm key from this phone? You will need to enter it again to reconnect.')) return;
@@ -1730,6 +1732,58 @@
 
   /* ---------- ticker ---------- */
 
+  /* Auto-maintenance: detect stale desired commands (older than 2 min where
+     state doesn't match) and clear them to prevent stuck switches. */
+  function detectAndClearStaleDesired() {
+    if (!S.farmKey || !S.base) return;
+    var now = Date.now();
+    var desired = S.desired || {};
+    var state = S.state || {};
+    var cleared = false;
+    Object.keys(desired).forEach(function (target) {
+      var d = desired[target];
+      if (!d || typeof d !== 'string') return;
+      var parsed = C.parseCommand(d);
+      if (!parsed) return;
+      var age = now - parsed.ts;
+      if (age > C.STALE_DESIRED_MS) {
+        var st = state[target];
+        var stateMatches = st && st.state === parsed.action;
+        if (!stateMatches) {
+          /* Stale desired with mismatched state - clear it */
+          S.base.child('desired/' + target).set(null).then(function () {
+            logEvent('Auto-cleared stale desired command on ' + targetLabel(target), 'info');
+          }).catch(function () { /* ignore */ });
+          cleared = true;
+        }
+      }
+    });
+    return cleared;
+  }
+
+  /* Force reconcile: clear all pending commands and desired, re-read state. */
+  function forceReconcile() {
+    if (!S.farmKey || !S.base) return;
+    var now = Date.now();
+    var cleared = [];
+    Object.keys(S.pending).forEach(function (target) {
+      delete S.pending[target];
+      cleared.push(target);
+    });
+    if (S.desired) {
+      Object.keys(S.desired).forEach(function (target) {
+        S.base.child('desired/' + target).set(null).catch(function () { /* ignore */ });
+      });
+    }
+    if (cleared.length > 0) {
+      changed = true;
+      logEvent('Force reconcile: cleared ' + cleared.length + ' pending commands', 'info');
+      toast('Reconciled: cleared ' + cleared.length + ' stuck commands', 'info');
+    }
+    renderControls();
+    renderChrome();
+  }
+
   function tick() {
     if (!S.farmKey) return;
     var now = serverNow();
@@ -1746,6 +1800,11 @@
         delete S.pending[target]; changed = true;
       }
     });
+
+    /* Auto-maintenance: detect stale desired every 30 seconds */
+    if (Math.floor(now / 1000) % 30 === 0) {
+      if (detectAndClearStaleDesired()) changed = true;
+    }
 
     var prevCode = S.status ? S.status.code : null;
     var prevSeverity = S.status ? S.status.level : null;
