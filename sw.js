@@ -1,6 +1,6 @@
-/* Sadrial Farm service worker — caches only the static app shell (same origin).
+﻿/* Sadrial Farm service worker â€” caches only the static app shell (same origin).
    All Firebase / Realtime Database traffic goes straight to the network. */
-const VERSION = '1.0.5';
+const VERSION = '2.0.0';
 const CACHE_NAME = 'sadrial-farm-shell-' + VERSION;
 
 const SHELL_ASSETS = [
@@ -76,3 +76,4 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
