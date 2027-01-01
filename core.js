@@ -129,9 +129,7 @@
       },
       sensors: {
         temp:   { label: 'Temperature', unit: '°C', order: 1, icon: 'thermometer', visible: true, type: 'dht11', pin: 16 },
-        humidity: { label: 'Humidity', unit: '%', order: 2, icon: 'droplet', visible: true, type: 'dht11', pin: 16 },
-        water:  { label: 'Water Level', unit: '%', order: 3, icon: 'waves',  visible: true, type: 'simulated', low: 25 },
-        soil:   { label: 'Soil Moisture', unit: '%', order: 4, icon: 'sprout', visible: true, type: 'simulated', low: 30, high: 85 }
+        humidity: { label: 'Humidity', unit: '%', order: 2, icon: 'droplet', visible: true, type: 'dht11', pin: 16 }
       },
       pump: { maxRuntimeSec: PUMP_MAX_SEC },
       ui: { theme: 'dark', accent: '#22c55e' }
