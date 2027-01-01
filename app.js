@@ -1227,6 +1227,91 @@
       '</div>' +
       '</div>' +
 
+      /* Help Guide */
+      '<div class="card settings-card">' +
+      '<h3 class="card-title">Help Guide</h3>' +
+      '<p class="card-desc">Step-by-step setup for your Sadrial Farm controller.</p>' +
+      '<div class="help-steps">' +
+      '<div class="help-step">' +
+      '<div class="help-step-num">1</div>' +
+      '<div class="help-step-content">' +
+      '<strong>Hardware Wiring:</strong>' +
+      '<ul>' +
+      '<li><strong>D4 / GPIO2</strong> → Built-in LED (active LOW)</li>' +
+      '<li><strong>D5 / GPIO14</strong> → Relay: Lights</li>' +
+      '<li><strong>D6 / GPIO12</strong> → Relay: Fans</li>' +
+      '<li><strong>D7 / GPIO13</strong> → Relay: Bruder Heater</li>' +
+      '<li><strong>D8 / GPIO15</strong> → Relay: Water Pump</li>' +
+      '<li><strong>D0 / GPIO16</strong> → DHT11 Sensor (Temp + Humidity)</li>' +
+      '<li>Relay ON = HIGH, Relay OFF = LOW</li>' +
+      '<li>LED ON = LOW, LED OFF = HIGH</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div>' +
+      '<div class="help-step">' +
+      '<div class="help-step-num">2</div>' +
+      '<div class="help-step-content">' +
+      '<strong>WiFi Setup:</strong>' +
+      '<ul>' +
+      '<li>Power on the ESP8266</li>' +
+      '<li>Connect to WiFi AP: <strong>SadrialFarm-Setup</strong></li>' +
+      '<li>Password: <strong>12345678</strong></li>' +
+      '<li>Open: <strong>http://192.168.4.1</strong></li>' +
+      '<li>Enter your home WiFi name and password</li>' +
+      '<li>ESP will connect and get an IP address</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div>' +
+      '<div class="help-step">' +
+      '<div class="help-step-num">3</div>' +
+      '<div class="help-step-content">' +
+      '<strong>Install PWA:</strong>' +
+      '<ul>' +
+      '<li>Open this page in Android Chrome</li>' +
+      '<li>Tap menu (⋮) → <strong>Install app</strong> or <strong>Add to Home screen</strong></li>' +
+      '<li>The app installs as a standalone icon</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div>' +
+      '<div class="help-step">' +
+      '<div class="help-step-num">4</div>' +
+      '<div class="help-step-content">' +
+      '<strong>Connect to Farm:</strong>' +
+      '<ul>' +
+      '<li>Open the installed PWA</li>' +
+      '<li>Enter farm key: <strong>sfk_eabbc8887acdb6334d5f9b6b00586365a4c4ba23</strong></li>' +
+      '<li>Tap <strong>Connect to farm</strong></li>' +
+      '<li>Controls and sensors will appear</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div>' +
+      '<div class="help-step">' +
+      '<div class="help-step-num">5</div>' +
+      '<div class="help-step-content">' +
+      '<strong>Sensors (DHT11 on D0):</strong>' +
+      '<ul>' +
+      '<li><strong>Temperature:</strong> shown in °C (Celsius)</li>' +
+      '<li><strong>Humidity:</strong> shown in % (percentage)</li>' +
+      '<li>Readings update every 20 seconds</li>' +
+      '<li>If showing "No data", check DHT11 wiring on GPIO16</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div>' +
+      '<div class="help-step">' +
+      '<div class="help-step-num">6</div>' +
+      '<div class="help-step-content">' +
+      '<strong>Local Control (no internet):</strong>' +
+      '<ul>' +
+      '<li>Connect phone to same WiFi as ESP</li>' +
+      '<li>Open: <strong>http://<ESP-IP>/</strong></li>' +
+      '<li>Controls work without internet</li>' +
+      '<li>ESP IP shown in Settings → Controller diagnostics</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div>' +
+      '</div>' +
+      '</div>' +
+
       /* About */
       '<div class="card settings-card">' +
       '<h3 class="card-title">About</h3>' +
