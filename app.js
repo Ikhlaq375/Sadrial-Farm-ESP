@@ -319,6 +319,10 @@
     // Confirm only when state value matches AND ack cmdId matches AND ack is APPLIED.
     if (st.state === p.action && a.cmd === p.cmdId && a.state === 'APPLIED') {
       delete S.pending[target];
+      /* Clear desired command after confirmation so it doesn't accumulate */
+      if (S.base) {
+        S.base.child('desired/' + target).set(null).catch(function () { /* ignore */ });
+      }
       logEvent('Command ' + p.action + ' on ' + targetLabel(target) + ' confirmed by the controller', 'info');
     }
   }
